@@ -1,8 +1,7 @@
 site_name: Python CEL
 site_description: Common Expression Language for Python - Fast, Safe, and Simple
-site_url: https://python-common-expression-language.readthedocs.io
-repo_url: https://github.com/hardbyte/python-common-expression-language
-repo_name: hardbyte/python-common-expression-language
+repo_url: https://github.com/VerdictM/python-common-expression-language
+repo_name: VerdictM/python-common-expression-language
 
 theme:
   name: material
@@ -96,9 +95,9 @@ nav:
 extra:
   social:
     - icon: fontawesome/brands/github
-      link: https://github.com/hardbyte/python-common-expression-language
+      link: https://github.com/VerdictM/python-common-expression-language
     - icon: fontawesome/brands/python
-      link: https://pypi.org/project/common-expression-language/
+      link: https://pypi.org/project/verdict-cel/
 
 extra_javascript:
   - https://unpkg.com/mermaid@10.6.1/dist/mermaid.min.js

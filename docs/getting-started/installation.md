@@ -1,10 +1,10 @@
 # Installation
 
-Getting Python CEL up and running is quick and easy.
+The `verdict-cel` distribution provides `import cel` and the `cel` command. Do not install `common-expression-language` alongside it; both own the same files.
 
 ## Requirements
 
-- **Python 3.11+**, including the free-threaded build of Python 3.14
+- **CPython 3.12+** (the stable ABI wheels target regular, GIL-enabled CPython)
 - **pip** or **uv** package manager
 
 ## Install from PyPI
@@ -12,7 +12,7 @@ Getting Python CEL up and running is quick and easy.
 === "uv"
 
     ```bash
-    uv add common-expression-language
+    uv add verdict-cel
     ```
 
 === "uv tool (CLI only)"
@@ -20,13 +20,13 @@ Getting Python CEL up and running is quick and easy.
     Install the CLI tool globally:
 
     ```bash
-    uv tool install common-expression-language
+    uv tool install verdict-cel
     ```
 
 === "pip"
 
     ```bash
-    pip install common-expression-language
+    pip install verdict-cel
     ```
 
 
@@ -60,14 +60,14 @@ If you want to contribute or build from source:
 ### Prerequisites
 
 - **Rust** (latest stable)
-- **Python 3.11+**
+- **Python 3.12+**
 - **maturin** (for building)
 
 ### From Source
 
 ```bash
 # Clone the repository
-git clone https://github.com/hardbyte/python-common-expression-language.git
+git clone https://github.com/VerdictM/python-common-expression-language.git
 cd python-common-expression-language
 
 # Install in development mode
@@ -83,11 +83,11 @@ uv run maturin develop
 
 ### Platform Issues
 
-Pre-built wheels are available for:
+Release wheel targets (one `cp312-abi3` wheel per platform):
 
-- **Linux** (glibc): x86_64, x86, aarch64, armv7, ppc64le, s390x
+- **Linux** (glibc): x86_64, aarch64 (glibc 2.28 or newer)
 - **macOS**: x86_64, ARM64 (Apple Silicon)
-- **Windows**: x64, x86
+- **Windows**: x64
 
 If your platform isn't supported, the package will try to build from source, which requires Rust to be installed.
 

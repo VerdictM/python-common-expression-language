@@ -3,7 +3,7 @@
 ## Supported versions
 
 Security fixes go into the latest release on
-[PyPI](https://pypi.org/project/common-expression-language/). Older versions are
+[PyPI](https://pypi.org/project/verdict-cel/). Older versions are
 not patched, so please upgrade to the latest release.
 
 ## Reporting a vulnerability
@@ -11,7 +11,7 @@ not patched, so please upgrade to the latest release.
 Please report vulnerabilities privately, not in a public issue, pull request or
 discussion:
 
-[**Report a vulnerability**](https://github.com/hardbyte/python-common-expression-language/security/advisories/new)
+[**Report a vulnerability**](https://github.com/VerdictM/python-common-expression-language/security/advisories/new)
 
 Include what you can of:
 
@@ -19,10 +19,7 @@ Include what you can of:
 - a minimal expression, context or script that reproduces the problem
 - the impact you expect, and who is affected
 
-You should get a first reply within 7 days. Once a report is confirmed, we agree
-on a disclosure date with you, release a fix, and publish a GitHub security
-advisory with a CVE ID where one applies. Reporters are credited unless they
-prefer not to be.
+Please keep the details private until a coordinated disclosure date is agreed.
 
 ## Vulnerabilities in dependencies
 

@@ -1,6 +1,6 @@
 A safe, embeddable expression language for Python, powered by Rust, ideal for access control, validation, and data transformation.
 
-# Python CEL
+# verdict-cel
 
 **Evaluate business rules, filters, and policies from Python in microseconds.**
 
@@ -119,7 +119,7 @@ row shows; a [`Context`](reference/python-api.md#context) is converted once.
 Expressions can't loop forever, cause side effects, or reach anything you don't pass in, and failures surface as Python exceptions. If you evaluate expressions from people you don't trust, also [limit their size and running time](how-to-guides/error-handling.md#untrusted-expressions).
 
 ### 🎯 **Tested**
-More than 650 tests run on Python 3.11 to 3.14 and on free-threaded 3.14. They include the Python examples in this documentation.
+More than 650 tests run on Python 3.12 to 3.14 and on free-threaded 3.14. They include the Python examples in this documentation.
 
 ### 🚀 **Up to Date**
 Built on cel-rust 0.16 — tracks upstream improvements in correctness and performance.
@@ -173,7 +173,7 @@ graph LR
 ## Installation
 
 ```bash
-pip install common-expression-language
+pip install verdict-cel
 ```
 
 After installation, both the Python library and the `cel` command-line tool will be available.

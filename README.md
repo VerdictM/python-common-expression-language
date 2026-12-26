@@ -1,12 +1,17 @@
-# Python CEL - Common Expression Language
+# verdict-cel — Common Expression Language for Python
 
-[![Documentation](https://img.shields.io/badge/docs-readthedocs-blue)](https://python-common-expression-language.readthedocs.io/)
-[![PyPI version](https://badge.fury.io/py/common-expression-language.svg)](https://pypi.org/project/common-expression-language/)
-[![Python 3.11+](https://img.shields.io/badge/python-3.11+-blue.svg)](https://www.python.org/downloads/)
+VerdictM maintains this Apache-2.0 fork of [Brian Thorne’s Python CEL bindings](https://github.com/hardbyte/python-common-expression-language).
+It adds [static analysis, structural comparison and unknown-aware evaluation](https://github.com/VerdictM/python-common-expression-language/blob/main/docs/reference/introspection.md#static-analysis-and-partial-evaluation-fork-extensions) on compiled programs.
+
+Install **only one** of `verdict-cel` and upstream `common-expression-language` in an environment. Both provide `import cel` and the `cel` CLI.
+
+[![Upstream documentation](https://img.shields.io/badge/docs-readthedocs-blue)](https://python-common-expression-language.readthedocs.io/)
+[![PyPI version](https://badge.fury.io/py/verdict-cel.svg)](https://pypi.org/project/verdict-cel/)
+[![Python 3.12+](https://img.shields.io/badge/python-3.12+-blue.svg)](https://www.python.org/downloads/)
 
 **Fast, Safe, and Expressive evaluation of Google's Common Expression Language (CEL) in Python, powered by Rust.**
 
-The Common Expression Language (CEL) is a non-Turing complete language designed for simplicity, speed, and safety. This Python package wraps the Rust implementation [cel](https://crates.io/crates/cel) v0.16.1, providing microsecond-level expression evaluation with seamless Python integration.
+The Common Expression Language (CEL) is a non-Turing complete language designed for simplicity, speed, and safety. This Python package wraps the Rust implementation [cel](https://github.com/cel-rust/cel-rust) at the revision pinned in Cargo.toml, providing microsecond-level expression evaluation with seamless Python integration.
 
 ## 🚀 Use Cases
 
@@ -20,17 +25,17 @@ The Common Expression Language (CEL) is a non-Turing complete language designed 
 ## Installation
 
 ```bash
-pip install common-expression-language
+pip install verdict-cel
 ```
 
 Or using uv:
 ```bash
-uv add common-expression-language
+uv add verdict-cel
 ```
 
 After installation, both the Python library and the `cel` command-line tool will be available.
 
-> 📖 **Full Documentation**: https://python-common-expression-language.readthedocs.io/
+> 📖 **Upstream documentation**: https://python-common-expression-language.readthedocs.io/
 
 ## Quick Start
 
@@ -165,7 +170,7 @@ cel.evaluate('base64.encode(b"hi")', ctx)         # 'aGk='
 
 ## Documentation
 
-📚 **Complete documentation available at**: https://python-common-expression-language.readthedocs.io/
+📚 **Upstream documentation available at**: https://python-common-expression-language.readthedocs.io/
 
 
 ### Building Documentation Locally
@@ -191,38 +196,38 @@ The documentation will be available at http://localhost:8000
 
 ```bash
 # Run all tests
-uv run pytest
+uv run --group docs pytest
 
 # Run with coverage
-uv run pytest --cov=cel
+uv run --group docs pytest --cov=cel
 
 # Test the Python examples in docs/
-uv run pytest tests/test_docs.py -v
+uv run --group docs pytest tests/test_docs.py -v
 ```
 
 ### Building from Source
 
 ```bash
 # Install development dependencies
-uv sync --dev
+uv sync --locked --dev --group docs
 
 # Build the package
-uv run maturin develop
+uv run --no-sync maturin develop --release --locked
 
 # Run tests
-uv run pytest
+uv run --group docs pytest
 ```
 
 ## Contributing
 
 Contributions are welcome! Please see our [documentation](https://python-common-expression-language.readthedocs.io/) for:
-- [CHANGELOG](CHANGELOG.md) — release notes and behaviour changes
+- [CHANGELOG](https://github.com/VerdictM/python-common-expression-language/blob/main/CHANGELOG.md) — release notes and behaviour changes
 - Development setup and guidelines
 - Areas where help is needed
 
 ## License
 
-This project is licensed under the [Apache License 2.0](LICENSE).
+This project is licensed under the [Apache License 2.0](https://github.com/VerdictM/python-common-expression-language/blob/main/LICENSE).
 
 ## Resources
 

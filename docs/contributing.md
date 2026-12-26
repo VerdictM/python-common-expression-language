@@ -52,7 +52,7 @@ flowchart LR
 
 ```bash
 # Clone and setup development environment
-git clone https://github.com/hardbyte/python-common-expression-language.git
+git clone https://github.com/VerdictM/python-common-expression-language.git
 cd python-common-expression-language
 
 # Install development dependencies
@@ -261,28 +261,8 @@ Build with `uv run maturin develop --release` first. A debug build is many times
 
 ## Release Process
 
-1. **Version bump** - update `version` in `Cargo.toml`. `pyproject.toml` takes its
-   version from there via maturin, so `Cargo.toml` is the single source; run
-   `cargo check` afterwards so `Cargo.lock` picks up the new version.
-2. **Changelog** - turn the `Unreleased` section of `CHANGELOG.md` into a dated
-   `## [X.Y.Z] - YYYY-MM-DD` section. The release job uses that section verbatim as
-   the GitHub release notes, so it is worth writing well.
-3. **Tag** - merge those changes, then tag the merge commit and push the tag:
+1. Update `version` in `Cargo.toml` (also the Python version) and run `cargo check` to refresh `Cargo.lock`. Update `CHANGELOG.md` and merge through a green PR.
+2. Run **Release** manually on `main` to test the release without publishing. Verify the artifacts, including the source distribution.
+3. A repository administrator can push a protected `vX.Y.Z` tag matching the version on the merged commit. Only tag pushes can publish. PyPI versions cannot be replaced; use a new version for fixes.
 
-   ```bash
-   git tag -a vX.Y.Z -m "vX.Y.Z" && git push origin vX.Y.Z
-   ```
-
-Pushing the tag runs the full test matrix, builds wheels for every supported
-platform plus the sdist, uploads them to PyPI, and creates the GitHub release for
-the tag with the changelog section as its notes and the built artifacts attached.
-Pushing the tag is the only manual step. Publishing a release with a new tag from
-GitHub's releases page works too: it creates the tag, and the job then attaches the
-artifacts to the release you wrote.
-
-PyPI uploads use [trusted publishing](https://docs.pypi.org/trusted-publishers/):
-the `release` job mints a short-lived OIDC token from GitHub rather than using a
-stored API token. The publisher is registered on PyPI against this repository, the
-`ci.yml` workflow and the `pypi` environment, so renaming the workflow file or the
-environment means updating the trusted publisher on PyPI as well.
-
+The `publish` job in `.github/workflows/release.yml` uses the tag-only `pypi` environment. Register the GitHub Trusted Publisher on PyPI with project `verdict-cel`, owner `VerdictM`, repository `python-common-expression-language`, workflow `release.yml` and environment `pypi`. No PyPI token is needed. Keep the publisher in sync if these names change.

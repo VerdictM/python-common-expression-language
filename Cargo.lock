@@ -136,9 +136,9 @@ dependencies = [
 
 [[package]]
 name = "cel"
-version = "0.11.0"
+version = "0.1.0"
 dependencies = [
- "cel 0.16.1",
+ "cel 0.16.0",
  "chrono",
  "log",
  "pyo3",
@@ -147,9 +147,8 @@ dependencies = [
 
 [[package]]
 name = "cel"
-version = "0.16.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "0d7008e7aec1c7ea461e0c670b9d2aaf8fc8049ab10de26647a2065c7c9c5446"
+version = "0.16.0"
+source = "git+https://github.com/cel-rust/cel-rust.git?rev=bf9d201c4d80292872830b5e57a5c0544d9850d9#bf9d201c4d80292872830b5e57a5c0544d9850d9"
 dependencies = [
  "antlr4rust",
  "base64",
@@ -287,6 +286,15 @@ checksum = "79f7d9f3c5adb32b20c91a75e49ba642d67cf8a0c3df7432e685f2bfefa14b78"
 dependencies = [
  "equivalent",
  "hashbrown",
+]
+
+[[package]]
+name = "inventory"
+version = "0.3.29"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "788ca6fc4011e5807409aa60950a718845b4e834e6d6aa65163a23a576bc6a41"
+dependencies = [
+ "rustversion",
 ]
 
 [[package]]
@@ -464,6 +472,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "229ca13b8a15bb0d1487b81ab975bfcd97513416499a8312011b6036e42e0de4"
 dependencies = [
  "chrono",
+ "inventory",
  "libc",
  "once_cell",
  "portable-atomic",

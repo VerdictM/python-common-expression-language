@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### VerdictM fork
+
+- Distribute as `verdict-cel` for CPython 3.12+, preserving `import cel`.
+- Add compiled-program analysis, outer constraints, structural guard comparison and conservative evaluation with unknown keys.
+- Pin cel-rust by revision. Publish stable ABI wheels and a source distribution using PyPI Trusted Publishing.
+
+The following entries describe upstream releases, not versions of `verdict-cel`.
+
 ## [0.11.0] - 2026-12-25
 
 Moves to version 0.16.1 of the `cel` crate, which changes the results of some

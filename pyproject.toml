@@ -1,27 +1,25 @@
 
 [project]
-name = "common-expression-language"
-description = "Python bindings for the Common Expression Language (CEL)"
+name = "verdict-cel"
+description = "Rust-backed CEL evaluation, static analysis and unknown-aware applicability for Python"
 readme = "README.md"
 license = "Apache-2.0"
 authors = [
     {name = "Brian Thorne", email = "brian@hardbyte.nz"}
 ]
-requires-python = ">=3.11"
+maintainers = [{name = "VerdictM"}]
+requires-python = ">=3.12"
 classifiers = [
     "Development Status :: 4 - Beta",
     "Intended Audience :: Developers",
-    "License :: OSI Approved :: Apache Software License",
     "Operating System :: OS Independent",
     "Programming Language :: Rust",
     "Programming Language :: Python :: 3",
     "Programming Language :: Python :: 3 :: Only",
-    "Programming Language :: Python :: 3.11",
     "Programming Language :: Python :: 3.12",
     "Programming Language :: Python :: 3.13",
     "Programming Language :: Python :: 3.14",
     "Programming Language :: Python :: Implementation :: CPython",
-    "Programming Language :: Python :: Implementation :: PyPy",
     "Topic :: Software Development :: Interpreters",
     "Topic :: Software Development :: Libraries :: Python Modules",
     "Typing :: Typed",
@@ -38,8 +36,10 @@ dependencies = [
 cel = "cel.cli:cli_entry"
 
 [project.urls]
-Homepage = "https://github.com/hardbyte/python-common-expression-language"
-Repository = "https://github.com/hardbyte/python-common-expression-language"
+Documentation = "https://github.com/VerdictM/python-common-expression-language/blob/main/docs/reference/introspection.md"
+Upstream = "https://github.com/hardbyte/python-common-expression-language"
+Homepage = "https://github.com/VerdictM/python-common-expression-language"
+Repository = "https://github.com/VerdictM/python-common-expression-language"
 
 [build-system]
 # 1.14 is the first maturin that discovers free-threaded (3.14t+) interpreters.
@@ -48,13 +48,14 @@ build-backend = "maturin"
 
 
 [tool.maturin]
+module-name = "cel.cel"
 features = ["pyo3/extension-module"]
 python-source = "python"
 
 [dependency-groups]
 dev = [
     "pytest>=8.4.1",
-    "maturin>=1.8.0",
+    "maturin>=1.14,<2.0",
     "ruff>=0.17.8,<0.18",
     # 2.5.0 rejects the nested dict of callables in stdlib.py
     "mypy>=1.17.1,!=2.5.0",

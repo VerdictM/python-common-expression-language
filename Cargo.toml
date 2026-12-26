@@ -1,6 +1,10 @@
 [package]
 name = "cel"
-version = "0.11.0"
+version = "0.1.0"
+publish = false
+license = "Apache-2.0"
+repository = "https://github.com/VerdictM/python-common-expression-language"
+description = "Rust-backed CEL evaluation, static analysis and unknown-aware applicability for Python"
 edition = "2021"
 
 # See more keys and their definitions at https://doc.rust-lang.org/cargo/reference/manifest.html
@@ -9,8 +13,12 @@ name = "cel"
 crate-type = ["cdylib"]
 
 [dependencies]
-pyo3 = { version = "0.30", features = ["chrono", "py-clone"]}
-cel = { version = "0.16.1", features = ["chrono", "json", "regex", "bytes"] }
+pyo3 = { version = "0.30", features = ["chrono", "py-clone", "multiple-pymethods", "abi3-py312"] }
+cel = { git = "https://github.com/cel-rust/cel-rust.git", rev = "bf9d201c4d80292872830b5e57a5c0544d9850d9", features = ["chrono", "json", "regex", "bytes"] }
 log = "0.4.27"
 pyo3-log = "0.13.4"
 chrono = { version = "0.4.42", features = ["serde"] }
+
+[profile.release]
+lto = "thin"
+codegen-units = 1

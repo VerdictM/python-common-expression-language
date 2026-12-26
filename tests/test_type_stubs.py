@@ -63,6 +63,12 @@ def test_module_function_parameters_match_runtime(name):
         ("Context", "add_function"),
         ("Context", "set_variable_resolver"),
         ("Context", "update"),
+        ("Program", "analyze"),
+        ("Program", "outer_conjunction"),
+        ("Program", "structurally_equals"),
+        ("Program", "has_conjunction_prefix"),
+        ("Program", "conjunction_prefix_end"),
+        ("Program", "can_apply_with_unknowns"),
         ("Program", "execute"),
         ("Program", "variables"),
         ("Program", "functions"),
@@ -89,7 +95,10 @@ def test_method_parameters_match_runtime(class_name, method):
     )
 
 
-@pytest.mark.parametrize("class_name", ["Context", "Program", "OptionalValue"])
+@pytest.mark.parametrize(
+    "class_name",
+    ["Context", "Program", "OptionalValue", "CallInfo", "ProgramAnalysis", "OuterConjunction"],
+)
 def test_public_runtime_attributes_are_declared(class_name):
     """Every public method/property on the extension class appears in the stub."""
     class_node = _stub_classes(_stub_module())[class_name]

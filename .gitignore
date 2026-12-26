@@ -12,3 +12,5 @@ dist/
 # Project specific
 site/
 *.so
+*.pyd
+*.pdb

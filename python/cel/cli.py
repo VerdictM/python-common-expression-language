@@ -47,7 +47,7 @@ console = Console()
 def get_version() -> str:
     """Get the version of the CEL package."""
     try:
-        return version("common-expression-language")
+        return version("verdict-cel")
     except PackageNotFoundError:
         return "unknown (development)"
 

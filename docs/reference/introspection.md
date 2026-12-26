@@ -80,3 +80,41 @@ As a result, a compiled `Program` cannot be serialized and shipped to another
 CEL implementation. The portable artifact for this library is the CEL **source
 string**, which is standardized and trivially cross-language. Use
 `Program.references()` when you need static analysis of an expression.
+
+## Static analysis and partial evaluation (fork extensions)
+
+These queries use the compiled Rust expression, not a second parser. Results are
+immutable. No query changes the program, the supplied context or future executions.
+
+```python
+import cel
+
+p = cel.compile('event.ready && record["a.b"] == 1')
+report = p.analyze(namespaces=("record",))
+assert report.paths == (("event", "ready"), ("record", "a.b"))
+assert report.text_literals == ("a.b",)
+assert p.outer_conjunction().equalities == ((("record", "a.b"), 1, True),)
+assert p.has_conjunction_prefix(cel.compile("event.ready"))
+assert p.can_apply_with_unknowns({"event": {"ready": True}}, "record", ["a.b"])
+```
+
+- **analyze(namespaces=())** reports all free paths, including unrequested roots.
+  For the specified maps a literal membership test reads that key; a whole-map,
+  computed-key or root-qualified read is untracked. An open subpath does not
+  lose a known first key. Issues describe open reads or unsupported structure,
+  not a function allowlist or a type check. Calls include their form, argument
+  count, static receiver path and whether the receiver is a string literal.
+  Comprehension depth counts nested bodies, not chained receivers. String and
+  byte literals are decoded and ordered by source position.
+- **outer_conjunction()** reports bare paths, equalities (path, scalar, path on
+  left) and memberships (path, literal tuple). Only strings, integers and booleans
+  qualify. No constraints are inferred through disjunctions or conditionals.
+- **structurally_equals(other)** compares expanded trees ignoring positions and IDs.
+  **has_conjunction_prefix(guard)** requires the exact ordered leading outer AND
+  terms and at least one remaining term. **conjunction_prefix_end(guard)** gives
+  the UTF-8 byte offset just after the separating operator, or None. A cut inside
+  enclosing parentheses need not yield a standalone expression.
+- **can_apply_with_unknowns(context, namespace, unknown_keys)** treats listed
+  first-level keys as unknown even when present. It conservatively masks dynamic
+  or whole-map reads when any key is unknown. Only a definitive boolean false
+  excludes the expression; errors and non-booleans remain possible.

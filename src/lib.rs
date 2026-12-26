@@ -1,3 +1,4 @@
+mod analysis;
 mod context;
 mod python_function;
 mod stdlib;
@@ -1290,6 +1291,7 @@ fn cel(_py: Python<'_>, m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(compile, m)?)?;
     m.add_class::<context::Context>()?;
     m.add_class::<PyProgram>()?;
+    analysis::register(m)?;
     m.add_class::<PyOptionalValue>()?;
     Ok(())
 }

@@ -1,0 +1,127 @@
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:  # Build and verify only, even when dispatched on a tag.
+
+permissions:
+  contents: read
+
+jobs:
+  ci:
+    uses: ./.github/workflows/ci.yml
+
+  wheels:
+    name: Wheel (${{ matrix.runner }})
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {runner: ubuntu-24.04, target: x86_64, manylinux: "2_28", python: python3.12}
+          - {runner: ubuntu-24.04-arm, target: aarch64, manylinux: "2_28", python: python3.12}
+          - {runner: windows-latest, target: x64, python: python}
+          - {runner: macos-15, target: aarch64, python: python}
+          - {runner: macos-15-intel, target: x86_64, python: python}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
+        with:
+          python-version: "3.14"
+      - uses: PyO3/maturin-action@e83996d129638aa358a18fbd1dfb82f0b0fb5d3b # v1
+        with:
+          maturin-version: v1.17.0
+          target: ${{ matrix.target }}
+          manylinux: ${{ matrix.manylinux }}
+          args: --release --locked --compatibility pypi --out dist -i ${{ matrix.python }}
+      - name: Test this platform's stable ABI wheel outside the source tree
+        shell: bash
+        run: |
+          python -m pip install --only-binary=:all: dist/*-cp312-abi3-*.whl
+          python -I .github/verify_install.py
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: dist-${{ matrix.runner }}
+          path: dist/*-cp312-abi3-*.whl
+          if-no-files-found: error
+
+  sdist:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
+        with:
+          python-version: "3.12"
+      - name: Require a matching release tag on merged main history
+        if: github.event_name == 'push'
+        run: |
+          git merge-base --is-ancestor HEAD origin/main
+          python - <<'PY'
+          import os, tomllib
+          from pathlib import Path
+          version = tomllib.loads(Path("Cargo.toml").read_text())["package"]["version"]
+          if os.environ["GITHUB_REF_NAME"] != "v" + version:
+              raise SystemExit(f"Expected tag v{version}")
+          PY
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
+      - name: Build and install from source
+        run: |
+          python -m pip install maturin==1.17.0
+          maturin sdist --out dist
+          python -m pip install dist/*.tar.gz
+          python -I .github/verify_install.py
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: dist-sdist
+          path: dist/*.tar.gz
+          if-no-files-found: error
+
+  verify:
+    needs: [wheels, sdist]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          pattern: dist-*
+          merge-multiple: true
+          path: dist
+      - uses: astral-sh/setup-uv@c18668ad3cf93ea998bef934396af7bb5c839dc7 # v10.2.0
+      - name: Check the complete release set, metadata and ABI
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          source, = Path("dist").glob("verdict_cel-*.tar.gz")
+          prefix = source.name.removesuffix(".tar.gz") + "-cp312-abi3-"
+          wheels = list(Path("dist").glob(prefix + "*.whl"))
+          assert len(wheels) == 5, wheels
+          for platform in ("manylinux_2_28_*x86_64", "manylinux_2_28_*aarch64", "win_amd64", "macosx_*_arm64", "macosx_*_x86_64"):
+              assert any(p.match(prefix + platform + ".whl") for p in wheels), platform
+          PY
+          uvx twine check --strict dist/*
+          uvx abi3audit --strict dist/*.whl
+
+  publish:
+    if: >-
+      github.repository == 'VerdictM/python-common-expression-language' &&
+      github.event_name == 'push' && github.ref_type == 'tag' &&
+      github.ref_protected && !github.event.deleted
+    needs: [ci, verify]
+    runs-on: ubuntu-latest
+    environment:
+      name: pypi
+      url: https://pypi.org/project/verdict-cel/
+    permissions:
+      id-token: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          pattern: dist-*
+          merge-multiple: true
+          path: dist
+      - uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # release/v1

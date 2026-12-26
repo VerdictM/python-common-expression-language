@@ -156,3 +156,12 @@ def test_shared_but_not_cyclic_value():
 def test_other_conversion_errors_keep_their_message():
     with pytest.raises(ValueError, match="Failed to convert PyDict value to Value"):
         cel.evaluate("true", {"x": {"a": object()}})
+
+
+def test_map_update_counts_the_outer_map():
+    ctx = cel.Context({"data": {}})
+    ctx.update_map("data", {"x": nested_list(LIMIT - 1)})
+    for invalid in (nested_list(LIMIT), cyclic_dict()):
+        with pytest.raises(ValueError, match="nested more than"):
+            ctx.update_map("data", {"x": invalid})
+    assert ctx.variables["data"]["x"] == nested_list(LIMIT - 1)

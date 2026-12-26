@@ -1,6 +1,6 @@
 [package]
 name = "cel"
-version = "0.1.0"
+version = "0.2.0"
 publish = false
 license = "Apache-2.0"
 repository = "https://github.com/VerdictM/python-common-expression-language"
@@ -14,7 +14,7 @@ crate-type = ["cdylib"]
 
 [dependencies]
 pyo3 = { version = "0.30", features = ["chrono", "py-clone", "multiple-pymethods", "abi3-py312"] }
-cel = { git = "https://github.com/cel-rust/cel-rust.git", rev = "bf9d201c4d80292872830b5e57a5c0544d9850d9", features = ["chrono", "json", "regex", "bytes"] }
+cel = { git = "https://github.com/cel-rust/cel-rust.git", rev = "bf9d201c4d80292872830b5e57a5c0544d9850d9", features = ["chrono", "json", "regex", "bytes", "parser_pratt"] }
 log = "0.4.27"
 pyo3-log = "0.13.4"
 chrono = { version = "0.4.42", features = ["serde"] }

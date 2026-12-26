@@ -1,4 +1,8 @@
-use super::{path, string};
+use super::{
+    path,
+    spans::{SourceSpan, Spans},
+    string,
+};
 use ::cel::common::ast::{
     operators as op, CallExpr, ComprehensionExpr, EntryExpr, Expr, IdedEntryExpr, LiteralValue,
     SourceInfo,
@@ -8,15 +12,25 @@ use std::collections::BTreeMap;
 
 #[derive(Default)]
 pub(super) struct Analysis {
-    pub(super) paths: Vec<Vec<String>>,
-    pub(super) issues: Vec<(&'static str, String)>,
+    pub(super) reads: Vec<(Vec<String>, Option<SourceSpan>)>,
+    pub(super) issues: Vec<AnalysisIssue>,
     pub(super) untracked_namespaces: Vec<String>,
     pub(super) calls: Vec<Call>,
     pub(super) comprehension_depth: usize,
-    pub(super) text_literals: Vec<LiteralValue>,
+    pub(super) text_literals: Vec<(LiteralValue, SourceSpan)>,
+}
+
+#[pyo3::pyclass(frozen, get_all, module = "cel")]
+pub(super) struct AnalysisIssue {
+    kind: &'static str,
+    code: &'static str,
+    message: String,
+    span: Option<SourceSpan>,
 }
 
 pub(super) struct Call {
+    pub(super) span: Option<SourceSpan>,
+    pub(super) name_span: Option<SourceSpan>,
     pub(super) name: String,
     pub(super) form: &'static str,
     pub(super) arg_count: usize,
@@ -28,26 +42,51 @@ struct Reader<'a> {
     source: &'a SourceInfo,
     namespaces: &'a [String],
     bound: Vec<&'a str>,
-    literals: BTreeMap<u32, &'a LiteralValue>,
+    spans: Option<Spans<'a>>,
+    literals: BTreeMap<usize, (&'a LiteralValue, SourceSpan)>,
     out: Analysis,
 }
 
-pub(super) fn analyze(program: &Program, namespaces: &[String]) -> Analysis {
+pub(super) fn analyze(program: &Program, namespaces: &[String], include_spans: bool) -> Analysis {
     let mut reader = Reader {
         source: program.source_info(),
         namespaces,
+        spans: if include_spans {
+            Spans::new(program.source_info())
+        } else {
+            None
+        },
         bound: Vec::new(),
         literals: BTreeMap::new(),
         out: Analysis::default(),
     };
     reader.visit(program.expression(), 0);
-    reader.out.text_literals = reader.literals.into_values().cloned().collect();
+    reader.out.text_literals = reader
+        .literals
+        .into_values()
+        .map(|(value, span)| (value.clone(), span))
+        .collect();
     reader.out
 }
 
 impl<'a> Reader<'a> {
-    fn issue(&mut self, kind: &'static str, message: impl Into<String>) {
-        self.out.issues.push((kind, message.into()));
+    fn span(&self, id: u64) -> Option<SourceSpan> {
+        self.spans.as_ref()?.expression(id)
+    }
+
+    fn issue(
+        &mut self,
+        kind: &'static str,
+        code: &'static str,
+        message: impl Into<String>,
+        span: Option<SourceSpan>,
+    ) {
+        self.out.issues.push(AnalysisIssue {
+            kind,
+            code,
+            message: message.into(),
+            span,
+        });
     }
 
     fn namespace(&self, name: &str) -> bool {
@@ -60,7 +99,7 @@ impl<'a> Reader<'a> {
         }
     }
 
-    fn read(&mut self, parts: Vec<String>) {
+    fn read(&mut self, parts: Vec<String>, span: Option<SourceSpan>) {
         let root = &parts[0];
         if root.starts_with(['@', '#']) {
             return;
@@ -69,13 +108,23 @@ impl<'a> Reader<'a> {
             if self.namespace(name) {
                 self.untracked(name);
             }
-            self.issue("unsupported", format!("root-qualified identifier '{root}'"));
+            self.issue(
+                "unsupported",
+                "root_qualified_identifier",
+                format!("root-qualified identifier '{root}'"),
+                span,
+            );
         } else if !self.bound.contains(&root.as_str()) {
             if parts.len() == 1 && self.namespace(root) {
                 self.untracked(root);
-                self.issue("open", format!("bare namespace '{root}'"));
+                self.issue(
+                    "open",
+                    "bare_namespace",
+                    format!("bare namespace '{root}'"),
+                    span,
+                );
             } else {
-                self.out.paths.push(parts);
+                self.out.reads.push((parts, span));
             }
         }
     }
@@ -88,19 +137,28 @@ impl<'a> Reader<'a> {
             match &node.expr {
                 Expr::Select(s) if !s.test || steps.is_empty() => {
                     if s.test {
-                        self.record_call(op::HAS, "global", 1, None);
+                        self.record_call(node.id, op::HAS, "global", 1, None);
                     }
-                    steps.push((Some(s.field.as_str()), None));
+                    steps.push((Some(s.field.as_str()), None, node.id));
                     node = &s.operand;
                 }
                 Expr::Call(c) if is_access(c) => {
                     let operator = c.func_name.as_str();
                     if operator != op::INDEX {
-                        self.issue("unsupported", "optional access");
+                        self.issue(
+                            "unsupported",
+                            "optional_access",
+                            "optional access",
+                            self.span(node.id),
+                        );
                     }
                     let key = &c.args[1];
                     // .?field synthesizes its string operand at the dot.
-                    steps.push((string(key), (operator != op::OPT_SELECT).then_some(key)));
+                    steps.push((
+                        string(key),
+                        (operator != op::OPT_SELECT).then_some(key),
+                        node.id,
+                    ));
                     node = &c.args[0];
                 }
                 _ => break,
@@ -114,30 +172,42 @@ impl<'a> Reader<'a> {
             let mut parts = Vec::new();
             if let Some(name) = root {
                 parts.push(name.to_owned());
-                parts.extend(steps.iter().map_while(|(key, _)| key.map(str::to_owned)));
+                parts.extend(steps.iter().map_while(|(key, _, _)| key.map(str::to_owned)));
             }
             let known = parts.len().saturating_sub(1);
-            for _ in &steps[known..] {
+            for (_, _, id) in &steps[known..] {
                 self.issue(
                     "open",
+                    "dynamic_index",
                     "dynamic or unsupported access (requires a static string path)",
+                    self.span(*id),
                 );
             }
             if parts.is_empty() {
                 self.visit(node, depth);
             } else {
-                self.read(parts);
+                let prefix = steps[..known].last().map_or(node.id, |step| step.2);
+                self.read(parts, self.span(prefix));
             }
         }
-        for index in steps.into_iter().filter_map(|(_, index)| index) {
+        for index in steps.into_iter().filter_map(|(_, index, _)| index) {
             self.visit(index, depth);
         }
     }
 
     fn visit(&mut self, node: &'a IdedExpr, depth: usize) {
         if let Some((name, target, binding)) = optional_map(node) {
-            self.visit(target, depth);
-            self.record_call(name, "method", 2, Some(target));
+            if let Expr::Ident(receiver) = &target.expr {
+                // The macro recreates bare identifiers at the call parenthesis.
+                let span = self
+                    .spans
+                    .as_ref()
+                    .and_then(|s| s.ident_receiver(node.id, name, receiver));
+                self.read(vec![receiver.clone()], span);
+            } else {
+                self.visit(target, depth);
+            }
+            self.record_call(node.id, name, "method", 2, Some(target));
             self.bound.push(&binding.accu_var);
             self.visit(&binding.result, depth);
             self.bound.pop();
@@ -147,30 +217,41 @@ impl<'a> Reader<'a> {
             Expr::Comprehension(c) => self.comprehension(node, c, depth),
             Expr::Select(_) => self.access(node, depth),
             Expr::Call(c) if is_access(c) => self.access(node, depth),
-            Expr::Ident(name) => self.read(vec![name.clone()]),
-            Expr::Call(c) => self.call(c, depth),
+            Expr::Ident(name) => self.read(vec![name.clone()], self.span(node.id)),
+            Expr::Call(c) => self.call(node.id, c, depth),
             Expr::Literal(v @ (LiteralValue::String(_) | LiteralValue::Bytes(_))) => {
-                // Expansions can reuse a node or place generated values at a
-                // one-byte operator. Literal tokens always include two quotes.
-                if let Some((start, end)) = self.source.offset_for(node.id) {
-                    if start < end {
-                        self.literals.insert(start, v);
-                    }
+                if let Some(span) = SourceSpan::literal(self.source, node.id) {
+                    self.literals.insert(span.start_byte, (v, span));
                 }
             }
             Expr::Literal(_) => {}
             Expr::List(list) => {
                 if !list.optional_indices.is_empty() {
-                    self.issue("unsupported", "optional list element");
+                    self.issue(
+                        "unsupported",
+                        "optional_element",
+                        "optional list element",
+                        self.span(node.id),
+                    );
                 }
                 self.visit_all(&list.elements, depth);
             }
             Expr::Map(map) => self.entries(&map.entries, depth),
             Expr::Struct(s) => {
-                self.issue("unsupported", format!("struct literal '{}'", s.type_name));
+                self.issue(
+                    "unsupported",
+                    "struct_literal",
+                    format!("struct literal '{}'", s.type_name),
+                    self.span(node.id),
+                );
                 self.entries(&s.entries, depth);
             }
-            Expr::Unspecified => self.issue("unsupported", "unspecified CEL node"),
+            Expr::Unspecified => self.issue(
+                "unsupported",
+                "unsupported_structure",
+                "unspecified CEL node",
+                None,
+            ),
         }
     }
 
@@ -180,7 +261,12 @@ impl<'a> Reader<'a> {
                 EntryExpr::StructField(field) => self.visit(&field.value, depth),
                 EntryExpr::MapEntry(e) => {
                     if e.optional {
-                        self.issue("unsupported", "optional map entry");
+                        self.issue(
+                            "unsupported",
+                            "optional_entry",
+                            "optional map entry",
+                            self.spans.as_ref().and_then(|s| s.optional_entry(entry.id)),
+                        );
                     }
                     self.visit(&e.key, depth);
                     self.visit(&e.value, depth);
@@ -189,7 +275,7 @@ impl<'a> Reader<'a> {
         }
     }
 
-    fn call(&mut self, call: &'a CallExpr, depth: usize) {
+    fn call(&mut self, id: u64, call: &'a CallExpr, depth: usize) {
         let name = call.func_name.as_str();
         let args = call.args.as_slice();
         if let (op::IN, [key, container]) = (name, args) {
@@ -197,17 +283,24 @@ impl<'a> Reader<'a> {
                 ident(container).filter(|ns| self.namespace(ns) && !self.bound.contains(ns))
             {
                 if let Some(value) = string(key) {
-                    self.out.paths.push(vec![ns.to_owned(), value.to_owned()]);
+                    self.out
+                        .reads
+                        .push((vec![ns.to_owned(), value.to_owned()], self.span(id)));
                 } else {
                     self.untracked(ns);
-                    self.issue("open", "dynamic namespace membership key");
+                    self.issue(
+                        "open",
+                        "dynamic_membership",
+                        "dynamic namespace membership key",
+                        self.span(id),
+                    );
                 }
                 return self.visit(key, depth);
             }
         }
         if let Some(target) = call.target.as_deref() {
             self.visit(target, depth);
-            self.record_call(name, "method", args.len(), Some(target));
+            self.record_call(id, name, "method", args.len(), Some(target));
             return self.visit_all(args, depth);
         }
         // Operator names contain punctuation that cannot occur in a CEL identifier.
@@ -216,19 +309,23 @@ impl<'a> Reader<'a> {
             None => (name, "global"),
         };
         if name.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_') {
-            self.record_call(name, form, args.len(), None);
+            self.record_call(id, name, form, args.len(), None);
         }
         self.visit_all(args, depth)
     }
 
     fn record_call(
         &mut self,
+        id: u64,
         name: &str,
         form: &'static str,
         arg_count: usize,
         target: Option<&IdedExpr>,
     ) {
+        let (span, name_span) = self.spans.as_ref().and_then(|s| s.call(id, name)).unzip();
         self.out.calls.push(Call {
+            span,
+            name_span,
             name: name.to_owned(),
             form,
             arg_count,
@@ -243,17 +340,24 @@ impl<'a> Reader<'a> {
         self.out.comprehension_depth = self.out.comprehension_depth.max(inner);
         let collection = collection_call(self.source, node, c);
         if let Some((name, _)) = collection {
-            self.binding_issue(&c.iter_range, name);
+            self.binding_issue(node.id, &c.iter_range, name);
         }
         self.visit(&c.iter_range, depth);
         if let Some((name, argc)) = collection {
-            self.record_call(name, "method", argc, Some(&c.iter_range));
+            self.record_call(node.id, name, "method", argc, Some(&c.iter_range));
         } else if binding
             && !c.accu_var.starts_with('@')
             && self.source.offset_for(node.id) != self.source.offset_for(c.accu_init.id)
         {
             // The bindings extension consumes the namespace, not a free variable.
+            let (span, name_span) = self
+                .spans
+                .as_ref()
+                .and_then(|s| s.call(node.id, "bind"))
+                .unzip();
             self.out.calls.push(Call {
+                span,
+                name_span,
                 name: "bind".into(),
                 form: "method",
                 arg_count: 3,
@@ -261,7 +365,12 @@ impl<'a> Reader<'a> {
                 target_is_string_literal: false,
             });
         } else {
-            self.issue("unsupported", "unrecognized CEL comprehension");
+            self.issue(
+                "unsupported",
+                "unsupported_structure",
+                "unrecognized CEL comprehension",
+                None,
+            );
         }
         self.visit(&c.accu_init, depth);
         // Only the accumulator is visible in the result. The iterators
@@ -277,12 +386,24 @@ impl<'a> Reader<'a> {
         self.bound.truncate(outer);
     }
 
-    fn binding_issue(&mut self, receiver: &IdedExpr, name: &str) {
+    fn binding_issue(&mut self, id: u64, receiver: &IdedExpr, name: &str) {
+        let span = self
+            .spans
+            .as_ref()
+            .and_then(|s| s.call(id, name))
+            .map(|(full, _)| full);
+        // This diagnostic describes the receiver spelling; read() separately
+        // resolves lexical scope before marking any namespace untracked.
         let issue = format!("unsupported binding macro '{name}'");
         if let Some(ns) = ident(receiver).filter(|ns| self.namespace(ns)) {
-            self.issue("open", format!("{issue} over namespace '{ns}'"));
+            self.issue(
+                "open",
+                "namespace_comprehension",
+                format!("{issue} over namespace '{ns}'"),
+                span,
+            );
         } else {
-            self.issue("unsupported", issue);
+            self.issue("unsupported", "binding_macro", issue, span);
         }
     }
 

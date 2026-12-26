@@ -1,12 +1,23 @@
-use super::{conjunction, reads, unknowns};
-use crate::{prepare_environment, PyProgram};
+use super::{conjunction, reads, spans::SourceSpan};
+use crate::PyProgram;
 use ::cel::common::ast::LiteralValue;
 use pyo3::{
     prelude::*,
     types::{PyBytes, PyTuple},
     IntoPyObjectExt,
 };
-use std::panic::{catch_unwind, AssertUnwindSafe};
+
+#[pyclass(frozen, get_all, module = "cel")]
+struct ReadInfo {
+    path: Py<PyTuple>,
+    span: Option<SourceSpan>,
+}
+
+#[pyclass(frozen, get_all, module = "cel")]
+struct TextLiteral {
+    value: Py<PyAny>,
+    span: SourceSpan,
+}
 
 #[pyclass(frozen, get_all, module = "cel")]
 struct CallInfo {
@@ -15,11 +26,13 @@ struct CallInfo {
     arg_count: usize,
     target_path: Option<Py<PyTuple>>,
     target_is_string_literal: bool,
+    span: Option<SourceSpan>,
+    name_span: Option<SourceSpan>,
 }
 
 #[pyclass(frozen, get_all, module = "cel")]
 struct ProgramAnalysis {
-    paths: Py<PyTuple>,
+    reads: Py<PyTuple>,
     issues: Py<PyTuple>,
     untracked_namespaces: Py<PyTuple>,
     calls: Py<PyTuple>,
@@ -35,6 +48,10 @@ struct OuterConjunction {
 }
 
 pub(crate) fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
+    m.add_class::<SourceSpan>()?;
+    m.add_class::<ReadInfo>()?;
+    m.add_class::<TextLiteral>()?;
+    m.add_class::<reads::AnalysisIssue>()?;
     m.add_class::<CallInfo>()?;
     m.add_class::<ProgramAnalysis>()?;
     m.add_class::<OuterConjunction>()
@@ -68,13 +85,43 @@ fn literal(py: Python<'_>, value: &LiteralValue) -> PyResult<Py<PyAny>> {
 
 #[pymethods]
 impl PyProgram {
+    /// Return a slice using half-open UTF-8 offsets, rejecting invalid boundaries.
+    fn source_slice(&self, span: &SourceSpan) -> PyResult<&str> {
+        self.source
+            .get(span.start_byte..span.end_byte)
+            .ok_or_else(|| {
+                pyo3::exceptions::PyValueError::new_err("invalid UTF-8 byte range for this program")
+            })
+    }
+
     /// Inspect this compiled expression. Namespaces identify maps whose keys should be tracked.
-    #[pyo3(signature = (namespaces=Vec::new()))]
-    fn analyze(&self, py: Python<'_>, namespaces: Vec<String>) -> PyResult<ProgramAnalysis> {
-        let a = py.detach(|| reads::analyze(&self.program, &namespaces));
+    #[pyo3(signature = (namespaces=Vec::new(), *, include_spans=false))]
+    fn analyze(
+        &self,
+        py: Python<'_>,
+        namespaces: Vec<String>,
+        include_spans: bool,
+    ) -> PyResult<ProgramAnalysis> {
+        let a = py.detach(|| reads::analyze(&self.program, &namespaces, include_spans));
+        let mut reads = Vec::with_capacity(a.reads.len());
+        for (parts, span) in a.reads {
+            reads.push(ReadInfo {
+                path: tuple(py, parts)?,
+                span,
+            });
+        }
+        let mut text_literals = Vec::with_capacity(a.text_literals.len());
+        for (value, span) in a.text_literals {
+            text_literals.push(TextLiteral {
+                value: literal(py, &value)?,
+                span,
+            });
+        }
         let mut calls = Vec::with_capacity(a.calls.len());
         for call in a.calls {
             calls.push(CallInfo {
+                span: call.span,
+                name_span: call.name_span,
                 name: call.name,
                 form: call.form,
                 arg_count: call.arg_count,
@@ -83,18 +130,12 @@ impl PyProgram {
             });
         }
         Ok(ProgramAnalysis {
-            paths: paths(py, a.paths)?,
+            reads: tuple(py, reads)?,
             issues: tuple(py, a.issues)?,
             untracked_namespaces: tuple(py, a.untracked_namespaces)?,
             calls: tuple(py, calls)?,
             comprehension_depth: a.comprehension_depth,
-            text_literals: tuple(
-                py,
-                a.text_literals
-                    .iter()
-                    .map(|v| literal(py, v))
-                    .collect::<PyResult<Vec<_>>>()?,
-            )?,
+            text_literals: tuple(py, text_literals)?,
         })
     }
 
@@ -140,30 +181,5 @@ impl PyProgram {
     /// Compare expression trees, ignoring node IDs and source locations.
     fn structurally_equals(&self, other: &PyProgram) -> bool {
         conjunction::equal(self.program.expression(), other.program.expression())
-    }
-
-    /// Only a definitive CEL false excludes applicability. Unknown keys override supplied values.
-    fn can_apply_with_unknowns(
-        &self,
-        context: &Bound<'_, PyAny>,
-        namespace: &str,
-        unknown_keys: Vec<String>,
-    ) -> PyResult<bool> {
-        let env = prepare_environment(Some(context))?;
-        Ok(context.py().detach(|| {
-            let root = env.root.as_cel();
-            let mut scope;
-            let ctx = if let Some(resolver) = &env.resolver {
-                scope = root.new_inner_scope();
-                scope.set_variable_resolver(resolver);
-                &scope
-            } else {
-                root
-            };
-            catch_unwind(AssertUnwindSafe(|| {
-                unknowns::can_apply(&self.program, ctx, namespace, &unknown_keys)
-            }))
-            .unwrap_or(true)
-        }))
     }
 }

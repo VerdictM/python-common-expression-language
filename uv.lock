@@ -1210,7 +1210,9 @@ wheels = [
 [[package]]
 name = "verdict-cel"
 source = { editable = "." }
-dependencies = [
+
+[package.optional-dependencies]
+cli = [
     { name = "prompt-toolkit" },
     { name = "pygments" },
     { name = "rich" },
@@ -1223,6 +1225,7 @@ dev = [
     { name = "mypy" },
     { name = "pytest" },
     { name = "ruff" },
+    { name = "verdict-cel", extra = ["cli"] },
 ]
 docs = [
     { name = "mkdocs" },
@@ -1235,11 +1238,12 @@ docs = [
 
 [package.metadata]
 requires-dist = [
-    { name = "prompt-toolkit", specifier = ">=3.0.0" },
-    { name = "pygments", specifier = ">=2.0.0" },
-    { name = "rich", specifier = ">=13.0.0" },
-    { name = "typer", specifier = ">=0.12.0" },
+    { name = "prompt-toolkit", marker = "extra == 'cli'", specifier = ">=3.0.0" },
+    { name = "pygments", marker = "extra == 'cli'", specifier = ">=2.0.0" },
+    { name = "rich", marker = "extra == 'cli'", specifier = ">=13.0.0" },
+    { name = "typer", marker = "extra == 'cli'", specifier = ">=0.12.0" },
 ]
+provides-extras = ["cli"]
 
 [package.metadata.requires-dev]
 dev = [
@@ -1247,6 +1251,7 @@ dev = [
     { name = "mypy", specifier = ">=1.17.1,!=2.5.0" },
     { name = "pytest", specifier = ">=8.4.1" },
     { name = "ruff", specifier = ">=0.17.8,<0.18" },
+    { name = "verdict-cel", extras = ["cli"] },
 ]
 docs = [
     { name = "mkdocs", specifier = ">=1.5.0" },

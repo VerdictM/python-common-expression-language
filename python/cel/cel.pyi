@@ -7,7 +7,20 @@ run, and vice versa.
 """
 
 from collections.abc import Sequence
-from typing import Any, Callable, Dict, Literal, Optional, Union
+from typing import Any, Callable, Dict, Literal, Optional, TypeVar, Union
+
+_MapKey = TypeVar("_MapKey", bound=str | int)
+_EvaluationErrorKind = Literal["missing_key", "evaluation_error", "iteration_limit", "timeout"]
+
+class EvaluationResult:
+    @property
+    def value(self) -> Any: ...
+    @property
+    def error_kind(self) -> _EvaluationErrorKind | None: ...
+    @property
+    def message(self) -> str | None: ...
+    @property
+    def missing_key(self) -> str | None: ...
 
 class Context:
     """CEL evaluation context for variables and functions."""
@@ -24,7 +37,7 @@ class Context:
         Values come back through the same CEL-to-Python conversion evaluation
         results use, so a variable added as a tuple reads back as a list.
         Mutating the returned dict does not change the context; use
-        ``add_variable()`` or ``update()``.
+        ``add_variable()``, ``update()`` or ``update_map()``.
         """
         ...
 
@@ -61,8 +74,55 @@ class Context:
         """Update context with variables (and callables, as functions) from a dictionary."""
         ...
 
+    def update_map(
+        self, name: str, updates: dict[_MapKey, Any], *, remove: Sequence[str | int] = ()
+    ) -> None:
+        """Patch an existing map atomically. Removals precede updates; None stores null."""
+        ...
+
+    def evaluate_many(
+        self,
+        programs: Sequence[Program],
+        *,
+        timeout: float | None = None,
+        max_iterations: int | None = None,
+    ) -> tuple[EvaluationResult, ...]:
+        """Evaluate in order against one context snapshot, restarting limits for each program."""
+        ...
+
 _Path = tuple[str, ...]
 _Scalar = str | int | bool
+
+class SourceSpan:
+    """A half-open range of UTF-8 byte offsets in the original source."""
+
+    def __init__(self, start_byte: int, end_byte: int) -> None: ...
+    @property
+    def start_byte(self) -> int: ...
+    @property
+    def end_byte(self) -> int: ...
+
+class ReadInfo:
+    @property
+    def path(self) -> _Path: ...
+    @property
+    def span(self) -> SourceSpan | None: ...
+
+class AnalysisIssue:
+    @property
+    def kind(self) -> Literal["open", "unsupported"]: ...
+    @property
+    def code(self) -> str: ...
+    @property
+    def message(self) -> str: ...
+    @property
+    def span(self) -> SourceSpan | None: ...
+
+class TextLiteral:
+    @property
+    def value(self) -> str | bytes: ...
+    @property
+    def span(self) -> SourceSpan: ...
 
 class CallInfo:
     @property
@@ -75,12 +135,16 @@ class CallInfo:
     def target_path(self) -> _Path | None: ...
     @property
     def target_is_string_literal(self) -> bool: ...
+    @property
+    def span(self) -> SourceSpan | None: ...
+    @property
+    def name_span(self) -> SourceSpan | None: ...
 
 class ProgramAnalysis:
     @property
-    def paths(self) -> tuple[_Path, ...]: ...
+    def reads(self) -> tuple[ReadInfo, ...]: ...
     @property
-    def issues(self) -> tuple[tuple[Literal["open", "unsupported"], str], ...]: ...
+    def issues(self) -> tuple[AnalysisIssue, ...]: ...
     @property
     def untracked_namespaces(self) -> tuple[str, ...]: ...
     @property
@@ -88,7 +152,7 @@ class ProgramAnalysis:
     @property
     def comprehension_depth(self) -> int: ...
     @property
-    def text_literals(self) -> tuple[str | bytes, ...]: ...
+    def text_literals(self) -> tuple[TextLiteral, ...]: ...
 
 class OuterConjunction:
     @property
@@ -106,13 +170,28 @@ class Program:
         """The original CEL source this program was compiled from."""
         ...
 
-    def analyze(self, namespaces: Sequence[str] = ()) -> ProgramAnalysis: ...
+    def source_slice(self, span: SourceSpan) -> str:
+        """Return the source text or raise ValueError for invalid ranges or UTF-8 boundaries."""
+        ...
+
+    def analyze(
+        self, namespaces: Sequence[str] = (), *, include_spans: bool = False
+    ) -> ProgramAnalysis:
+        """Optionally locate reads, issues and calls. Text literals always include spans."""
+        ...
+
     def outer_conjunction(self) -> OuterConjunction: ...
     def structurally_equals(self, other: Program) -> bool: ...
     def has_conjunction_prefix(self, guard: Program) -> bool: ...
     def conjunction_prefix_end(self, guard: Program) -> int | None: ...
     def can_apply_with_unknowns(
-        self, context: Context | dict[str, Any], namespace: str, unknown_keys: Sequence[str]
+        self,
+        context: Context | dict[str, Any],
+        namespace: str,
+        unknown_keys: Sequence[str],
+        *,
+        timeout: float | None = None,
+        max_iterations: int | None = None,
     ) -> bool: ...
     def execute(
         self,

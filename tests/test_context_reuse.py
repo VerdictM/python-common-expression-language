@@ -9,6 +9,7 @@ between threads.
 """
 
 from concurrent.futures import ThreadPoolExecutor
+from threading import Event
 
 import cel
 import pytest
@@ -190,3 +191,99 @@ class TestThreads:
             pool.submit(mutate).result()
 
         assert cel.evaluate("v", ctx) == 2
+
+
+class TestMapUpdates:
+    @pytest.mark.parametrize("warm", [False, True])
+    def test_patch_preserves_other_bindings_and_contexts(self, warm):
+        source = {"data": {"n": 1, "old": 42, "keep": [1]}, "base": 10}
+        ctx = Context(source, {"twice": lambda n: n * 2})
+        other = Context(source)
+        add_stdlib_to_context(ctx)
+        ctx.set_variable_resolver(lambda name: 3 if name == "lazy" else None)
+        read = cel.compile("base + twice(data.n) + lazy + size(data.keep)")
+        if warm:
+            assert read.execute(ctx) == 16
+        updates = {"n": 5, "nil": None, "nested": [{"x": 7}]}
+        assert ctx.update_map("data", updates, remove=("old", "absent", "n")) is None
+        updates["nested"].clear()
+        assert read.execute(ctx) == 24
+        assert cel.evaluate("data.nested[0].x", ctx) == 7
+        assert cel.evaluate("has(data.nil) && data.nil == null && !has(data.old)", ctx)
+        assert cel.evaluate("'hello'.substring(1)", ctx) == "ello"
+        assert other.variables == source
+        assert other.variables["data"]["n"] == 1
+        ctx.update_map("data", {}, remove=["nil"])
+        ctx.update_map("data", {})
+        assert not cel.evaluate("has(data.nil)", ctx)
+        assert ctx.variables["data"] == {"keep": [1], "n": 5, "nested": [{"x": 7}]}
+
+    def test_keys_follow_the_same_conversion_as_new_maps(self):
+        ctx = Context({"data": {2: "old", "2": "string"}})
+        ctx.update_map("data", {3: "three", 2**63: "large"}, remove=(2,))
+        assert cel.evaluate("data[3]", ctx) == "three"
+        assert cel.evaluate("data[9223372036854775808u]", ctx) == "large"
+        ctx.update_map("data", {}, remove=[2**63])
+        assert ctx.variables == {"data": {3: "three", "2": "string"}}
+
+    @pytest.mark.parametrize("name", ["absent", "scalar"])
+    def test_requires_existing_map(self, name):
+        ctx = Context({"scalar": 3})
+        with pytest.raises(ValueError, match="existing map"):
+            ctx.update_map(name, {})
+        assert ctx.variables == {"scalar": 3}
+
+    @pytest.mark.parametrize(
+        ("updates", "remove"),
+        [
+            ({"a": 2, "bad": [object()]}, ["b"]),
+            ({"a": 2, None: 3}, ["b"]),
+            ({"a": 2, (1,): 3}, ["b"]),
+            ({"a": 2}, ["b", None]),
+            ({"a": 2}, ["b", []]),
+        ],
+    )
+    def test_invalid_patch_is_atomic(self, updates, remove):
+        original = {"data": {"a": 1, "b": 3}}
+        ctx = Context(original)
+        read = cel.compile("data.a + data.b")
+        assert read.execute(ctx) == 4
+        with pytest.raises(ValueError):
+            ctx.update_map("data", updates, remove=remove)
+        assert ctx.variables == original
+        assert read.execute(ctx) == 4
+
+    @pytest.mark.parametrize("loop", [False, True])
+    def test_callback_patch_keeps_one_batch_snapshot(self, loop):
+        ctx = Context({"data": {"n": 1}})
+        read = cel.compile("data.n")
+
+        def patch():
+            ctx.update_map("data", {"n": 2})
+            return read.execute(ctx)
+
+        ctx.add_function("patch", patch)
+        call = cel.compile("[0].map(i, patch())[0]" if loop else "patch()")
+        assert [r.value for r in ctx.evaluate_many([read, call, read])] == [1, 2, 1]
+        assert read.execute(ctx) == 2
+
+    def test_patch_during_another_thread_evaluation(self):
+        started, resume = Event(), Event()
+        ctx = Context({"data": {"n": 1}})
+        read = cel.compile("data.n")
+
+        def pause():
+            started.set()
+            assert resume.wait(timeout=10)
+            return 0
+
+        ctx.add_function("pause", pause)
+        with ThreadPoolExecutor(max_workers=1) as pool:
+            batch = pool.submit(ctx.evaluate_many, [read, cel.compile("pause()"), read])
+            try:
+                assert started.wait(timeout=10)
+                ctx.update_map("data", {"n": 2})
+                assert read.execute(ctx) == 2
+            finally:
+                resume.set()
+            assert [r.value for r in batch.result(timeout=10)] == [1, 0, 1]

@@ -46,6 +46,10 @@ flowchart LR
 - **[PyO3](https://pyo3.rs/)** - Python-Rust bindings framework
 - **[maturin](https://www.maturin.rs/)** - Build system for Python extensions
 
+## Maintaining the fork
+
+For a fork-specific change, update the [cumulative changelist](https://github.com/VerdictM/python-common-expression-language/blob/main/FORK_CHANGES.md) with what changed **and why**. Keep release notes in `CHANGELOG.md`. Keep extensions in `src/analysis/` or `src/execution.rs` where possible so upstream updates stay easy to review. Update `python/cel/cel.pyi` and the runtime signature tests when changing the API.
+
 ## Development Workflow
 
 ### Setup

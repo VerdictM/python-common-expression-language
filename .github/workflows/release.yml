@@ -37,11 +37,15 @@ jobs:
           target: ${{ matrix.target }}
           manylinux: ${{ matrix.manylinux }}
           args: --release --locked --compatibility pypi --out dist -i ${{ matrix.python }}
-      - name: Test this platform's stable ABI wheel outside the source tree
+      - name: Test this platform's bare stable ABI wheel
         shell: bash
+        env:
+          SMOKE_PYTHON: ${{ runner.os == 'Windows' && 'smoke-venv/Scripts/python.exe' || 'smoke-venv/bin/python' }}
         run: |
-          python -m pip install --only-binary=:all: dist/*-cp312-abi3-*.whl
-          python -I .github/verify_install.py
+          # Run pip from the host so only the wheel is installed in the test environment.
+          python -I -X utf8 -m venv --without-pip smoke-venv
+          python -I -X utf8 -m pip --python "$SMOKE_PYTHON" install --no-index --only-binary=:all: dist/*-cp312-abi3-*.whl
+          "$SMOKE_PYTHON" -I -X utf8 .github/verify_install.py --check bare
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: dist-${{ matrix.runner }}
@@ -70,12 +74,13 @@ jobs:
               raise SystemExit(f"Expected tag v{version}")
           PY
       - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
-      - name: Build and install from source
+      - name: Build and test the bare source distribution
         run: |
-          python -m pip install maturin==1.17.0
+          python -I -X utf8 -m pip install maturin==1.17.0
           maturin sdist --out dist
-          python -m pip install dist/*.tar.gz
-          python -I .github/verify_install.py
+          python -I -X utf8 -m venv --without-pip smoke-venv
+          python -I -X utf8 -m pip --python smoke-venv/bin/python install dist/*.tar.gz
+          smoke-venv/bin/python -I -X utf8 .github/verify_install.py --check bare
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: dist-sdist

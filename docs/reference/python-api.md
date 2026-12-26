@@ -45,7 +45,9 @@ Parsing (`compile()`, and the parse inside `evaluate()`) runs with the GIL
 released for expressions of 32 bytes or more, so threads that parse concurrently
 run in parallel. Shorter expressions parse in a few microseconds, which is less
 than the cost of re-acquiring a contended GIL, so they keep it. Executing a
-compiled program also holds the GIL: evaluations are usually sub-microsecond.
+single compiled program holds the GIL. `Context.evaluate_many()` keeps it for
+small, simple batches and releases it once for more work, including batches
+with comprehensions. The choice is a performance heuristic, not an API guarantee.
 
 ## Classes
 
@@ -228,6 +230,38 @@ Return `self` if it has a value, otherwise return `other`.
 
 ---  
 
+### Ordered batch evaluation
+
+`Context.evaluate_many(programs, *, timeout=None, max_iterations=None)`
+accepts a sequence of compiled programs and returns a tuple of frozen
+`EvaluationResult` records in input order, including duplicates.
+
+```python
+import cel
+
+ctx = cel.Context({"data": {"count": 2}})
+programs = [cel.compile(s) for s in ("data.count", "data.color", "null")]
+count, missing, empty = ctx.evaluate_many(programs, max_iterations=100)
+assert count.value == 2 and count.error_kind is None
+assert missing.error_kind == "missing_key" and missing.missing_key == "color"
+assert empty.value is None and empty.error_kind is None
+```
+
+The programs run sequentially against one snapshot of variables, functions and
+resolver. Callback changes to the context affect later batches, not the current
+snapshot. Python callbacks can reacquire the GIL. No worker threads are created.
+An empty sequence still validates the limits but needs no snapshot. Batch
+results cost more to allocate than simple scalar values; measure your workload
+before replacing a loop, particularly for small batches or frequent runtime errors.
+Each program starts with fresh limits; checks happen at macro iterations, not
+at every instruction or in the middle of a callback. Invalid arguments raise
+before evaluation. Individual failures do not stop the batch.
+
+Check `error_kind`, not `value`, to distinguish an error from a successful
+`null`. Failures have `value=None`, a `message`, and one of `missing_key`,
+`evaluation_error`, `iteration_limit` or `timeout`. Only `missing_key` supplies
+the corresponding key. Use scalar `execute()` if you prefer exceptions.
+
 ### Context
 
 **A class for managing evaluation context with variables and custom functions.**
@@ -251,8 +285,9 @@ from the next evaluation (an evaluation that starts while another thread is
 mid-mutation briefly waits for it). Mutating one `Context` from several threads at the same
 time is not supported; on a free-threaded interpreter (`python3.14t`) it raises
 `RuntimeError: Already borrowed` rather than corrupting state. Build a context
-before sharing it, or guard mutation with your own lock. Free-threaded wheels
-(`cp314t`) are published and the module declares that it does not need the GIL.
+before sharing it, or guard mutation with your own lock. The module declares
+that it does not need the GIL. Published wheels target regular CPython
+(`cp312-abi3`); for free-threaded CPython, build from source.
 
 ```python
 from cel import evaluate, Context
@@ -327,6 +362,31 @@ assert evaluate("user_id", context) == "123"
 assert evaluate("role", context) == "admin"
 assert evaluate("size(permissions)", context) == 3
 ```
+
+##### update_map(name, updates, *, remove=()) -> None
+
+Patch an existing map variable in place. Pass a dictionary of updates and a
+sequence of keys to remove. Keys and values follow the same conversion rules
+as the original map. Missing keys are ignored during removal. Updates win
+if a key appears in both arguments. `None` sets the value to CEL `null`.
+
+```python
+import cel
+
+ctx = cel.Context({"data": {"count": 1, "old": True}})
+read = cel.compile("data.count")
+assert read.execute(ctx) == 1
+ctx.update_map("data", {"count": 2, "note": None}, remove=("old",))
+assert read.execute(ctx) == 2
+assert cel.evaluate("!has(data.old) && has(data.note) && data.note == null", ctx)
+```
+
+An unknown variable, a non-map variable or a failed key/value conversion raises
+`ValueError` without applying any part of the patch. Only the patch crosses
+from Python. The cached engine refreshes the changed map, not unrelated
+bindings. If an evaluation already holds the snapshot, it keeps the old values
+and the next evaluation rebuilds the environment. This also applies when a
+callback updates the context during a batch.
 
 ##### add_function(name: str, func: Callable) -> None
 

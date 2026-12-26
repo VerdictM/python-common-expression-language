@@ -49,6 +49,9 @@ providing fast and safe CEL expression evaluation with seamless Python integrati
 === "⚡ Command Line"
 
     ```bash
+    # Install the optional CLI and REPL
+    python -m pip install "verdict-cel[cli]"
+
     # Quick expressions
     cel '1 + 2'                              # → 3
     cel '"Hello " + "World"'                 # → Hello World
@@ -89,7 +92,7 @@ providing fast and safe CEL expression evaluation with seamless Python integrati
 
 ## Key Features
 
-✅ **CLI + Python API**  
+✅ **Python API and optional CLI**<br>
 ✅ **Contained**: expressions have no side effects and see only what you pass in  
 ✅ **Safe to share between threads**, including on free-threaded Python  
 ✅ **CEL's strict types**: no implicit conversion between types  
@@ -125,7 +128,7 @@ More than 650 tests run on Python 3.12 to 3.14 and on free-threaded 3.14. They i
 Built on cel-rust 0.16 — tracks upstream improvements in correctness and performance.
 
 ### 🔧 **Developer Friendly**
-A Python API with type stubs, a CLI with a REPL, and error messages that name the operation and types involved.
+A Python API with type stubs, an optional CLI with a REPL, and error messages that name the operation and types involved.
 
 ## How It Works
 
@@ -168,15 +171,21 @@ graph LR
 - **🚀 Speed**: Parsing and evaluation run in compiled code
 - **🔧 Ergonomics**: PyO3 converts values between Python and CEL automatically
 - **📦 Distribution**: Prebuilt wheels, so installing needs no Rust toolchain on [supported platforms](getting-started/installation.md#platform-issues)
-- **⚡ Concurrency**: Parsing longer expressions releases the GIL. Evaluation holds it, except on free-threaded Python, where threads evaluate in parallel
+- **⚡ Concurrency**: Parsing longer expressions and evaluating heavier batches release the GIL. Scalar execution keeps it on standard CPython.
 
 ## Installation
 
+The Python library has no runtime Python dependencies:
+
 ```bash
-pip install verdict-cel
+python -m pip install verdict-cel
 ```
 
-After installation, both the Python library and the `cel` command-line tool will be available.
+For the library **and** the `cel` command (`python -m cel`), including the interactive REPL, install the `cli` extra instead:
+
+```bash
+python -m pip install "verdict-cel[cli]"
+```
 
 ## Real-World Example: Access Control
 

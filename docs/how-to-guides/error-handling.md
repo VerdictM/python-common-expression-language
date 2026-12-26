@@ -136,8 +136,8 @@ with pytest.raises(ValueError, match="Recursion limit"):
 ```
 
 Nested macros multiply, so `list.all(x, list.all(y, ...))` can keep a CPU busy for
-hours from a few hundred characters. By default nothing stops it, and evaluation holds
-the GIL. `evaluate()` and `Program.execute()` take two limits:
+hours from a few hundred characters. Scalar evaluation holds the GIL on standard
+CPython. `evaluate()` and `Program.execute()` take two optional limits:
 
 - `timeout`, in seconds, raises `TimeoutError`
 - `max_iterations` counts the iterations of every macro in the expression, nested ones

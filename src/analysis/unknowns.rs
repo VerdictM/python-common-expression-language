@@ -1,14 +1,14 @@
 use ::cel::common::ast::{operators, EntryExpr, Expr, MapExpr, SelectExpr, StructExpr};
-use ::cel::{Context, IdedExpr, Program, Value};
+use ::cel::{Context, ExecutionError, IdedExpr, Program, Value};
 use std::collections::HashSet;
 
-pub(super) fn can_apply(
+pub(crate) fn evaluate(
     program: &Program,
     ctx: &Context<'_, '_>,
     namespace: &str,
     keys: &[String],
-) -> bool {
-    let result = if keys.is_empty() {
+) -> Result<Value, ExecutionError> {
+    if keys.is_empty() {
         program.execute(ctx)
     } else {
         let unknowns = Unknowns {
@@ -18,8 +18,7 @@ pub(super) fn can_apply(
         let mut expr = program.expression().clone();
         unknowns.mask(&mut expr, false);
         ctx.resolve(&expr)
-    };
-    !matches!(result, Ok(Value::Bool(false)))
+    }
 }
 
 struct Unknowns<'a> {

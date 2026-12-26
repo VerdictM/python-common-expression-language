@@ -10,6 +10,8 @@ Tests the enhanced CLI features including:
 """
 
 import json
+import subprocess
+import sys
 import tempfile
 from pathlib import Path
 from unittest.mock import Mock, patch
@@ -410,6 +412,50 @@ class TestFileOperations:
 
 class TestCLIIntegration:
     """Integration tests for CLI functionality."""
+
+    def test_cli_loads_only_on_first_access(self):
+        # This test module already imports the CLI, so check in a fresh interpreter.
+        script = """
+import sys
+import cel
+
+assert cel.stdlib.substring("hello", 0, 2) == "he"
+assert not {"cel.cli", "typer", "rich", "prompt_toolkit", "pygments"}.intersection(sys.modules)
+assert cel.cli is sys.modules["cel.cli"]
+"""
+        subprocess.run([sys.executable, "-I", "-X", "utf8", "-c", script], check=True, timeout=30)
+
+    def test_cli_explains_missing_extra(self, monkeypatch):
+        from cel.__main__ import main
+
+        monkeypatch.delitem(sys.modules, "cel.cli")
+        monkeypatch.setitem(sys.modules, "typer", None)
+        with pytest.raises(SystemExit) as exc:
+            main()
+        assert exc.value.code == (
+            'The CEL CLI requires optional dependencies. Run: pip install "verdict-cel[cli]"'
+        )
+
+    @pytest.mark.parametrize(
+        "missing", ["rich.console", "prompt_toolkit.completion", "pygments.lexer"]
+    )
+    def test_cli_explains_broken_dependency(self, monkeypatch, missing):
+        from cel.__main__ import main
+
+        monkeypatch.delitem(sys.modules, "cel.cli")
+        monkeypatch.setitem(sys.modules, missing, None)
+        with pytest.raises(SystemExit) as exc:
+            main()
+        assert missing in str(exc.value)
+        assert 'pip install --force-reinstall "verdict-cel[cli]"' in str(exc.value)
+
+    def test_cli_does_not_mask_unrelated_import_errors(self, monkeypatch):
+        from cel.__main__ import main
+
+        monkeypatch.setitem(sys.modules, "cel.cli", None)
+        with pytest.raises(ModuleNotFoundError) as exc:
+            main()
+        assert exc.value.name == "cel.cli"
 
     def test_cli_entry_point_exists(self):
         """Test that the CLI entry point function exists."""

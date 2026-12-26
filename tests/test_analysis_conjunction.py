@@ -90,9 +90,9 @@ def test_structural_equality(left, right, same):
 def test_immutable_results_and_program_reuse():
     p = cel.compile("x.flag && f(x)")
     result = p.analyze()
-    assert result.paths == (("x", "flag"), ("x",))
+    assert tuple(read.path for read in result.reads) == (("x", "flag"), ("x",))
     with pytest.raises(AttributeError):
-        result.paths = ()
+        result.reads = ()
     with pytest.raises(AttributeError):
         result.calls[0].name = "other"
     with pytest.raises(AttributeError):
@@ -105,8 +105,9 @@ def test_prefix_end_uses_the_actual_operator_in_utf8(body):
     guard = 'key == "é && 😀" && enabled'
     source = guard + " // fake && x\n  &&" + body
     g = cel.compile(guard)
-    end = cel.compile(source).conjunction_prefix_end(g)
+    program = cel.compile(source)
+    end = program.conjunction_prefix_end(g)
     assert end is not None
-    assert source.encode()[end:].decode() == body
+    assert program.source_slice(cel.SourceSpan(end, len(source.encode()))) == body
     assert cel.compile(source + " || true").conjunction_prefix_end(g) is None
     assert g.conjunction_prefix_end(g) is None

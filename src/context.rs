@@ -33,7 +33,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 ///     variables (dict): A read-only snapshot mapping variable names (str) to
 ///         their values, converted back from CEL types to Python (so a tuple
 ///         added as a variable reads back as a list). Modify the context with
-///         ``add_variable()`` or ``update()``, not by mutating this dict.
+///         ``add_variable()``, ``update()`` or ``update_map()``, not by mutating this dict.
 ///     functions (dict): A read-only snapshot mapping function names (str) to
 ///         the registered Python callables. Modify the context with
 ///         ``add_function()`` or ``update()``.
@@ -65,7 +65,7 @@ pub struct Context {
     /// variable name; returns the value (or None to fall through to `variables`).
     pub resolver: Option<Py<PyAny>>,
     /// The cel environment built from `variables` and `functions`, created on
-    /// first use and shared by every evaluation until a mutator clears it.
+    /// first use. Mutations refresh an exclusive binding or discard this cache.
     ///
     /// Building it boxes each variable and wraps each Python callable in a
     /// closure. That used to happen on every `evaluate()`/`execute()` call and
@@ -119,9 +119,9 @@ impl Context {
 
     /// Drops the cached environment so the next evaluation rebuilds it.
     ///
-    /// Every mutator calls this *before* touching `variables` or `functions`.
-    /// A mutator can fail part-way (`update()` rejects a later key after
-    /// inserting earlier ones), and invalidating up front means the cache can
+    /// Mutators that can partially succeed call this before making changes.
+    /// For example, `update()` can reject a later key after inserting earlier
+    /// ones. Invalidating up front means the cache can
     /// never describe state the maps no longer hold. Nothing can repopulate it
     /// while the mutator runs, because the mutator holds `&mut self`.
     fn invalidate(&mut self) {
@@ -444,6 +444,60 @@ impl Context {
             ))
         })?;
         self.variables.insert(name, value);
+        Ok(())
+    }
+
+    /// Apply a patch to an existing map. Remove keys first, then insert updates.
+    /// Missing removals are ignored; None stores a CEL null. Invalid patches leave
+    /// the context untouched. In-flight evaluations keep their original snapshot.
+    #[pyo3(
+        signature = (name, updates, *, remove=Vec::new()),
+        text_signature = "($self, name, updates, *, remove=())"
+    )]
+    fn update_map(
+        &mut self,
+        name: &str,
+        updates: &Bound<'_, PyDict>,
+        remove: Vec<Bound<'_, PyAny>>,
+    ) -> PyResult<()> {
+        let Some(Value::Map(map)) = self.variables.get_mut(name) else {
+            return Err(PyValueError::new_err(format!(
+                "Expected an existing map variable named '{name}'"
+            )));
+        };
+        let invalid = |e: crate::CelError| {
+            PyValueError::new_err(format!("Failed to update map '{name}': {e}"))
+        };
+        // Validate both lists before touching the map. A value is already one
+        // level deep, just as when converting the complete variable.
+        let removed = remove
+            .iter()
+            .map(crate::RustyPyType::key_from_py)
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(invalid)?;
+        let mut changes = Vec::with_capacity(updates.len());
+        for (key, value) in updates {
+            let key = crate::RustyPyType::key_from_py(&key).map_err(invalid)?;
+            let value = crate::RustyPyType(&value).convert(1).map_err(invalid)?;
+            changes.push((key, value));
+        }
+        if changes.is_empty() && removed.is_empty() {
+            return Ok(());
+        }
+        let entries = Arc::make_mut(&mut map.map);
+        for key in removed {
+            entries.remove(&key);
+        }
+        entries.extend(changes);
+
+        // Refresh only this binding unless another evaluation owns a snapshot.
+        // In that case leave its root alone and rebuild lazily on the next call.
+        let cached = self.cel.get_mut().unwrap_or_else(PoisonError::into_inner);
+        if let Some(root) = cached.as_mut().and_then(Arc::get_mut) {
+            root.add_variable_from_value(name, Value::Map(map.clone()));
+        } else {
+            *cached = None;
+        }
         Ok(())
     }
 

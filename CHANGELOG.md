@@ -5,9 +5,27 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+## verdict-cel 0.2.0 — Unreleased
 
-### VerdictM fork
+- **Breaking:** `Program.analyze()` now exposes `reads` instead of `paths`. Use
+  `read.path`, `issue.kind`, `issue.code`, `issue.message` and `literal.value`
+  instead of unpacking tuples or reading bare literal values.
+- Request `include_spans=True` for read, call, call-name and issue locations.
+  Text literals always carry a `SourceSpan`. Use `Program.source_slice(span)`
+  with the program that produced it. Ranges include optional map keys and bare
+  `optMap` and `optFlatMap` receivers.
+- Add `Context.update_map()` to patch one map without changing active snapshots.
+- Add `Context.evaluate_many()` with ordered `EvaluationResult` records and
+  per-program limits. Empty batches skip setup, and GIL release adapts to the
+  estimated work. `can_apply_with_unknowns()` also accepts execution limits.
+- Use generic warnings for caught parser and interpreter panics.
+- **Packaging:** install `verdict-cel[cli]` for the command and REPL. The base
+  library has no runtime Python dependencies. Check bare wheels and the source
+  distribution in isolation and distinguish missing extras from broken installs.
+
+See [fork changes](FORK_CHANGES.md) for the cumulative comparison and rationale.
+
+## verdict-cel 0.1.0
 
 - Distribute as `verdict-cel` for CPython 3.12+, preserving `import cel`.
 - Add compiled-program analysis, outer constraints, structural guard comparison and conservative evaluation with unknown keys.

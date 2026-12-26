@@ -2,7 +2,8 @@
 mod bindings;
 mod conjunction;
 mod reads;
-mod unknowns;
+mod spans;
+pub(crate) mod unknowns;
 
 use ::cel::common::ast::{operators as op, Expr, LiteralValue};
 use ::cel::IdedExpr;

@@ -1,5 +1,6 @@
 mod analysis;
 mod context;
+mod execution;
 mod python_function;
 mod stdlib;
 
@@ -8,10 +9,11 @@ use ::cel::context::VariableResolver;
 use ::cel::extensions;
 use ::cel::objects::{Key, OptionalValue, TryIntoValue};
 use ::cel::{Context as CelContext, Env, ExecutionError, Interrupt, Program, Value};
+use execution::Failure;
 use log::warn;
 use pyo3::exceptions::{
-    PyIndexError, PyKeyError, PyOverflowError, PyRuntimeError, PyTimeoutError, PyTypeError,
-    PyValueError, PyZeroDivisionError,
+    PyIndexError, PyKeyError, PyOverflowError, PyRuntimeError, PyTypeError, PyValueError,
+    PyZeroDivisionError,
 };
 use pyo3::prelude::*;
 use pyo3::BoundObject;
@@ -96,6 +98,7 @@ const _: fn() = || {
 // it between threads without PyO3's per-access borrow tracking.
 #[pyclass(name = "Program", frozen)]
 struct PyProgram {
+    batch_cost: u8,
     program: Program,
     source: String,
 }
@@ -299,6 +302,7 @@ impl PyOptionalValue {
 fn compile(py: Python<'_>, expression: String) -> PyResult<PyProgram> {
     let program = compile_program(py, &expression)?;
     Ok(PyProgram {
+        batch_cost: execution::batch_cost(program.expression()),
         program,
         source: expression,
     })
@@ -334,7 +338,7 @@ fn compile_program(py: Python<'_>, expression: &str) -> PyResult<Program> {
     };
     parsed
         .map_err(|_| {
-            warn!("CEL parser panic for expression: '{}'", expression);
+            warn!("Caught an internal CEL parser panic");
             PyValueError::new_err(format!(
                 "Failed to parse expression '{expression}': Invalid syntax or malformed string"
             ))
@@ -720,17 +724,25 @@ impl Interrupt for RunningLimits {
 
 /// Executes `program` against `environment`, mapping interpreter panics and
 /// execution errors to Python exceptions.
-///
-/// A registered resolver, and any limits, are attached to a child scope of the root
-/// rather than to the root itself. Lookups in the child consult the resolver first and then
-/// fall through to the parent's variables, which is the same order the resolver
-/// had when it lived on the root, and the root stays untouched and reusable.
 fn run_program(
     program: &Program,
     src: &str,
     environment: &Environment,
     limits: &Limits,
 ) -> PyResult<Value> {
+    run_with_limits(environment, limits, |ctx| program.execute(ctx))
+        .map_err(|error| error.into_pyerr(src))
+}
+
+/// A registered resolver, and any limits, are attached to a child scope of the root
+/// rather than to the root itself. Lookups in the child consult the resolver first and then
+/// fall through to the parent's variables, which is the same order the resolver
+/// had when it lived on the root, and the root stays untouched and reusable.
+fn run_with_limits(
+    environment: &Environment,
+    limits: &Limits,
+    execute: impl FnOnce(&CelContext<'_, '_>) -> Result<Value, ExecutionError>,
+) -> Result<Value, Failure> {
     let root = environment.root.as_cel();
     let running = limits.start();
     let scoped;
@@ -749,11 +761,10 @@ fn run_program(
     };
 
     // AssertUnwindSafe is needed because the environment contains function closures.
-    let result = panic::catch_unwind(AssertUnwindSafe(|| program.execute(ctx))).map_err(|_| {
-        warn!("CEL execution panic for expression: '{}'", src);
-        PyValueError::new_err(format!(
-            "Failed to execute expression '{src}': Internal evaluation error"
-        ))
+    let result = panic::catch_unwind(AssertUnwindSafe(|| execute(ctx))).map_err(|_| {
+        // All execution paths, including conservative applicability, report once.
+        warn!("Caught an internal CEL interpreter panic");
+        Failure::Panic
     })?;
 
     result.map_err(|error| match (&error, limits) {
@@ -763,7 +774,7 @@ fn run_program(
                 max_iterations: Some(limit),
                 ..
             },
-        ) if running.out_of_iterations() => PyRuntimeError::new_err(format!(
+        ) if running.out_of_iterations() => Failure::IterationLimit(format!(
             "Evaluation stopped: it needs more than max_iterations={limit} macro iterations."
         )),
         (
@@ -772,11 +783,11 @@ fn run_program(
                 timeout: Some(timeout),
                 ..
             },
-        ) => PyTimeoutError::new_err(format!(
+        ) => Failure::Timeout(format!(
             "Evaluation stopped: it took longer than timeout={} seconds.",
             timeout.as_secs_f64()
         )),
-        _ => map_execution_error_to_python(&error),
+        _ => Failure::Cel(error),
     })
 }
 
@@ -805,17 +816,17 @@ fn cel_value_display(value: &Value) -> String {
     }
 }
 
-/// Maps CEL execution errors to the most appropriate Python exception type with
-/// an actionable message.
+/// Return the exception constructor and its message separately, so batches
+/// can report the same diagnostics without constructing Python exceptions.
 ///
 /// The goal is that CEL runtime failures surface as the Python exception a
 /// developer would expect (`ZeroDivisionError` for `1/0`, `KeyError` for a
 /// missing map key, `OverflowError` for integer overflow, and so on) rather
 /// than a single opaque error type.
-fn map_execution_error_to_python(error: &ExecutionError) -> PyErr {
+fn execution_diagnostic(error: &ExecutionError) -> execution::Diagnostic {
     match error {
         ExecutionError::UndeclaredReference(name) => {
-            PyRuntimeError::new_err(format!(
+            (PyRuntimeError::new_err, format!(
                 "Undefined variable or function: '{name}'. Check that the variable is defined in the context or that the function name is spelled correctly."
             ))
         },
@@ -833,12 +844,12 @@ fn map_execution_error_to_python(error: &ExecutionError) -> PyErr {
             if (left_type == "int" && right_type == "uint")
                 || (left_type == "uint" && right_type == "int")
             {
-                PyTypeError::new_err(format!(
+                (PyTypeError::new_err, format!(
                     "Cannot mix signed and unsigned integers: {left_type} {symbol} {right_type}. \
                      Convert explicitly with int(value) or uint(value)."
                 ))
             } else {
-                PyTypeError::new_err(format!(
+                (PyTypeError::new_err, format!(
                     "Unsupported operation: {left_type} {symbol} {right_type}. CEL does not coerce \
                      between types — both operands must be the same type. Convert explicitly with \
                      int(x), uint(x), double(x) or string(x) as appropriate."
@@ -846,48 +857,48 @@ fn map_execution_error_to_python(error: &ExecutionError) -> PyErr {
             }
         },
         ExecutionError::UnsupportedIndex(container, index) => {
-            PyTypeError::new_err(format!(
+            (PyTypeError::new_err, format!(
                 "Cannot index a {} value with a {} key.",
                 cel_type_name(container),
                 cel_type_name(index)
             ))
         },
         ExecutionError::ValuesNotComparable(left, right) => {
-            PyTypeError::new_err(format!(
+            (PyTypeError::new_err, format!(
                 "Values of type {} and {} cannot be compared.",
                 cel_type_name(left),
                 cel_type_name(right)
             ))
         },
         ExecutionError::UnexpectedType { got, want } => {
-            PyTypeError::new_err(format!("Unexpected type: got '{got}', want '{want}'."))
+            (PyTypeError::new_err, format!("Unexpected type: got '{got}', want '{want}'."))
         },
         ExecutionError::UnsupportedKeyType(value) => {
-            PyTypeError::new_err(format!(
+            (PyTypeError::new_err, format!(
                 "Value of type {} cannot be used as a map key. Keys must be int, uint, bool or string.",
                 cel_type_name(value)
             ))
         },
         ExecutionError::InvalidArgumentCount { expected, actual } => {
-            PyTypeError::new_err(format!(
+            (PyTypeError::new_err, format!(
                 "Invalid number of arguments: expected {expected}, got {actual}."
             ))
         },
         ExecutionError::NotSupportedAsMethod { method, target } => {
-            PyTypeError::new_err(format!(
+            (PyTypeError::new_err, format!(
                 "Method '{method}' is not supported on a {} value.",
                 cel_type_name(target)
             ))
         },
         ExecutionError::UnsupportedTargetType { target } => {
-            PyTypeError::new_err(format!(
+            (PyTypeError::new_err, format!(
                 "Unsupported target type: {} cannot be used here.",
                 cel_type_name(target)
             ))
         },
         ExecutionError::MissingArgumentOrTarget => {
-            PyTypeError::new_err(
-                "A function was called without a required argument or method target.",
+            (PyTypeError::new_err,
+                "A function was called without a required argument or method target.".to_owned(),
             )
         },
         // cel-rust reports out-of-range int()/uint() conversions as a FunctionError with
@@ -897,17 +908,17 @@ fn map_execution_error_to_python(error: &ExecutionError) -> PyErr {
             if (function == "int" && message == "integer overflow")
                 || (function == "uint" && message == "unsigned integer overflow") =>
         {
-            PyOverflowError::new_err(format!(
+            (PyOverflowError::new_err, format!(
                 "Function '{function}' error: {message}. The value is outside the range of the target type."
             ))
         },
         ExecutionError::FunctionError { function, message } => {
-            PyRuntimeError::new_err(format!(
+            (PyRuntimeError::new_err, format!(
                 "Function '{function}' error: {message}. Check function arguments and their types."
             ))
         },
         ExecutionError::NoSuchOverload(details) => {
-            PyTypeError::new_err(format!(
+            (PyTypeError::new_err, format!(
                 "No such overload: {details}. \
                  CEL does not coerce between types, so common causes are mixing int with uint or \
                  double (1 + 2u, 1 + 2.5), indexing into a string, or calling a function with the \
@@ -916,36 +927,36 @@ fn map_execution_error_to_python(error: &ExecutionError) -> PyErr {
             ))
         },
         ExecutionError::Overflow("negate", operand, _) => {
-            PyOverflowError::new_err(format!(
+            (PyOverflowError::new_err, format!(
                 "Arithmetic overflow when negating {}.",
                 cel_value_display(operand)
             ))
         },
         ExecutionError::Overflow(op, left, right) => {
-            PyOverflowError::new_err(format!(
+            (PyOverflowError::new_err, format!(
                 "Arithmetic overflow in '{op}' on {} and {}.",
                 cel_value_display(left),
                 cel_value_display(right)
             ))
         },
         ExecutionError::DivisionByZero(_) => {
-            PyZeroDivisionError::new_err("division by zero in CEL expression")
+            (PyZeroDivisionError::new_err, "division by zero in CEL expression".to_owned())
         },
         ExecutionError::RemainderByZero(_) => {
-            PyZeroDivisionError::new_err("modulo by zero in CEL expression")
+            (PyZeroDivisionError::new_err, "modulo by zero in CEL expression".to_owned())
         },
         ExecutionError::IndexOutOfBounds(value) => {
-            PyIndexError::new_err(format!("index out of bounds: {}", cel_value_display(value)))
+            (PyIndexError::new_err, format!("index out of bounds: {}", cel_value_display(value)))
         },
         ExecutionError::NoSuchKey(name) => {
-            PyKeyError::new_err(name.to_string())
+            (PyKeyError::new_err, name.to_string())
         },
         ExecutionError::InternalError(message) => {
-            PyRuntimeError::new_err(format!("Internal CEL error: {message}"))
+            (PyRuntimeError::new_err, format!("Internal CEL error: {message}"))
         },
         // `ExecutionError` is `#[non_exhaustive]`; keep a helpful catch-all for any
         // variant added upstream that we do not yet map explicitly.
-        _ => PyValueError::new_err(format!(
+        _ => (PyValueError::new_err, format!(
             "CEL execution error: {error}. This may indicate an unsupported operation or invalid expression."
         )),
     }
@@ -1292,6 +1303,7 @@ fn cel(_py: Python<'_>, m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_class::<context::Context>()?;
     m.add_class::<PyProgram>()?;
     analysis::register(m)?;
+    m.add_class::<execution::EvaluationResult>()?;
     m.add_class::<PyOptionalValue>()?;
     Ok(())
 }

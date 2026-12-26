@@ -13,23 +13,31 @@ def possible(source: str) -> bool:
 
 
 @pytest.mark.parametrize(
+    "presence",
+    ["has(data.key)", '"key" in data', "data.?key.hasValue()", 'data[?"key"].hasValue()'],
+)
+@pytest.mark.parametrize("values", [{}, {"key": False}])
+def test_unknown_presence_in_both_directions(presence: str, values: dict[str, bool]) -> None:
+    context = {"data": values}
+    for source, expected in ((presence, "key" in values), (f"!({presence})", "key" not in values)):
+        program = cel.compile(source)
+        assert program.can_apply_with_unknowns(context, "data", ["key"]) is True
+        assert program.can_apply_with_unknowns(context, "data", ["other"]) is expected
+
+
+@pytest.mark.parametrize(
     "source",
     [
         "data.flag",
         "data['flag']",
         "data.items[0].active",
         "data['items'][0]['active']",
-        "!has(data.flag)",
-        "has(data.pending)",
         "has(data['items'][0].extra)",
-        "!('flag' in data)",
-        "'pending' in data",
         r"'p\x65nding' in (data)",
         r"data['a\u002eb']",
         "data[r'a.b']",
         "'''pending''' in data",
         "data.?flag.orValue(false)",
-        "data[?'pending'].hasValue()",
         "data[key]",
         "!(key in data)",
         "size(data) > 4",
@@ -94,7 +102,9 @@ def test_only_definitive_false_excludes(source: str, expected: bool) -> None:
         ("[data.flag].exists(data, data)", True),
         ("[{}].exists(data, .data.flag)", True),
         ("[{}].exists(data, has(.data.pending))", True),
+        ("[{}].exists(data, !has(.data.flag))", True),
         ("[{}].exists(data, 'pending' in .data)", True),
+        ("[{}].exists(data, !('flag' in .data))", True),
         ("[{}].exists(data, has(data.flag)) || data.flag", True),
         ("cel.bind(data, {}, has(data.flag))", False),
         ("cel.bind(data, data.flag, data)", True),

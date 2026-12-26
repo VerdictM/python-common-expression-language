@@ -2,6 +2,7 @@
 
 VerdictM maintains this Apache-2.0 fork of [Brian Thorne’s Python CEL bindings](https://github.com/hardbyte/python-common-expression-language).
 It adds [static analysis, structural comparison and unknown-aware evaluation](https://github.com/VerdictM/python-common-expression-language/blob/main/docs/reference/introspection.md#static-analysis-and-partial-evaluation-fork-extensions) on compiled programs.
+See [what changed from upstream and why](https://github.com/VerdictM/python-common-expression-language/blob/main/FORK_CHANGES.md).
 
 Install **only one** of `verdict-cel` and upstream `common-expression-language` in an environment. Both provide `import cel` and the `cel` CLI.
 
@@ -33,7 +34,9 @@ Or using uv:
 uv add verdict-cel
 ```
 
-After installation, both the Python library and the `cel` command-line tool will be available.
+The base package has no runtime Python dependencies. For the `cel` command and REPL, run `pip install "verdict-cel[cli]"`.
+
+The examples below describe this checkout. See the [changelog](https://github.com/VerdictM/python-common-expression-language/blob/main/CHANGELOG.md) for released versions.
 
 > 📖 **Upstream documentation**: https://python-common-expression-language.readthedocs.io/
 
@@ -134,7 +137,7 @@ access_granted = evaluate(policy, context)  # True
 - ✅ **Python Integration**: Seamless type conversion and custom function support (callable as `f(x)` or `x.f()`)
 - ✅ **Extended Standard Library**: Optional `strings`, `math`, `sets`, `encoders` and `lists` extensions that mirror [cel-go](https://github.com/google/cel-go) (see `cel.stdlib`)
 - ✅ **Static Analysis**: Inspect the variables and functions an expression references before running it (`Program.references()`)
-- ✅ **CLI Tools**: Interactive REPL and batch processing capabilities
+- ✅ **Optional CLI**: Interactive REPL and batch processing capabilities
 - ✅ **Safety First**: Non-Turing complete, no side effects, bounded nesting ([running untrusted expressions](https://python-common-expression-language.readthedocs.io/en/latest/how-to-guides/error-handling/#untrusted-expressions))
 
 ### Expression introspection
@@ -146,6 +149,31 @@ program = cel.compile("resource.owner == user.id && size(roles) > 0")
 program.variables()  # ['resource', 'roles', 'user']
 program.functions()  # ['_&&_', '_==_', '_>_', 'size']
 ```
+
+### Source locations and ordered evaluation (0.2.0)
+
+```python
+import cel
+
+p = cel.compile('size(record["a.b"]) > 0')
+report = p.analyze(("record",), include_spans=True)
+read = report.reads[0]
+assert read.path == ("record", "a.b")
+assert read.span is not None and p.source_slice(read.span) == 'record["a.b"]'
+
+context = cel.Context({"record": {"a.b": [1]}})
+first, second = context.evaluate_many([p, cel.compile("record.color")])
+assert first.value is True
+assert second.error_kind == "missing_key" and second.missing_key == "color"
+
+context.update_map("record", {"color": "blue"}, remove=("a.b",))
+assert cel.evaluate("record.color", context) == "blue"
+```
+
+Map updates affect future evaluations, not a batch already in progress. Small
+batches avoid a GIL handoff; larger workloads and comprehensions can release
+it. See the [Python API](https://github.com/VerdictM/python-common-expression-language/blob/main/docs/reference/python-api.md)
+for snapshot semantics and execution limits.
 
 ### Extended standard library
 
